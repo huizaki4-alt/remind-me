@@ -1,0 +1,41 @@
+name: 保持定時通知運作
+
+# GitHub 會喺 public repo 連續 60 日冇 repository activity 之後，自動停用 schedule workflow。
+# 呢個 repo 嘅「隨機卡通知」本身唔會 commit，所以另外用呢個 workflow 喺 main 靜咗耐之後先推一個 empty commit。
+# 公開 repo 入面，github-actions[bot] 用 GITHUB_TOKEN 推上 default branch 嘅 commit 會被計做 activity。
+# 呢個 commit 唔會觸發其他 workflow，亦都唔改 app、推送邏輯或者 secrets。
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"   # 逢星期一 04:17 UTC；避開通知時段同整點
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Commit only if main has been quiet
+        run: |
+          set -euo pipefail
+          age_days=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "main 最後 commit：${age_days} 日前"
+          if [ "$age_days" -lt 45 ]; then
+            echo "未夠 45 日，今次唔使 commit。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: keepalive after ${age_days} quiet days"
+          git push origin HEAD:main
